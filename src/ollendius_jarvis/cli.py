@@ -1048,12 +1048,14 @@ def _print_process_result(
     *,
     allow_failure: bool = False,
 ) -> None:
-    if completed.returncode == 0 or allow_failure:
+    if completed.returncode == 0:
         print(success_message)
         if completed.stdout.strip():
             print(completed.stdout.strip())
-        if completed.stderr.strip() and completed.returncode != 0:
-            print(completed.stderr.strip())
+        return
+    if allow_failure:
+        detail = completed.stderr.strip() or completed.stdout.strip() or f"exit code {completed.returncode}"
+        print(f"No running service to stop cleanly: {detail}")
         return
     detail = completed.stderr.strip() or completed.stdout.strip() or f"exit code {completed.returncode}"
     raise ToolExecutionError(detail)
