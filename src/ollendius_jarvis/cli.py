@@ -82,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     voice.add_argument("--stt", choices=["whisper", "vosk"], help="Speech-to-text backend.")
     voice.add_argument("--whisper-model", help="MLX Whisper model or Hugging Face repo.")
     voice.add_argument("--language", help="Speech language hint for Whisper, such as en.")
+    voice.add_argument("--input-device", help="Input device id/name for the microphone.")
     voice.add_argument("--voice-lock", action="store_true", help="Require the enrolled speaker profile.")
     voice.add_argument("--speaker", default=None, help="Speaker profile name.")
 
@@ -145,6 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     install_service.add_argument("--stt", choices=["whisper", "vosk"], default=None)
     install_service.add_argument("--whisper-model", default=None)
     install_service.add_argument("--language", default=None)
+    install_service.add_argument("--input-device", default=None)
     install_service.add_argument(
         "--ollama-start",
         choices=["serve", "app", "auto", "none"],
@@ -538,6 +540,7 @@ def run_voice(
     voice_config = config.voice
     seconds = args.seconds or float(voice_config.get("listen_seconds", 7.0))
     sample_rate = int(voice_config.get("sample_rate", 16000))
+    input_device = args.input_device or voice_config.get("input_device")
     stt_backend = args.stt or str(voice_config.get("stt_backend") or "whisper")
     whisper_model = args.whisper_model or str(
         voice_config.get("whisper_model") or "mlx-community/whisper-large-v3-turbo-q4"
@@ -551,12 +554,14 @@ def run_voice(
         print(f"Whisper model: {whisper_model}", flush=True)
     if args.wake_word:
         print(f"Wake word: {args.wake_word}", flush=True)
+    if input_device is not None:
+        print(f"Input device: {input_device}", flush=True)
 
     while True:
         if not animations_enabled():
             print(f"Listening for {seconds:g}s...", flush=True)
         with status(f"listening for {seconds:g}s"):
-            chunk = record_audio(seconds=seconds, sample_rate=sample_rate)
+            chunk = record_audio(seconds=seconds, sample_rate=sample_rate, input_device=input_device)
         if args.voice_lock:
             ok, score = verify_voice(config.profile_path(speaker), chunk, threshold)
             print(f"Speaker score: {score:.3f}", flush=True)
@@ -738,6 +743,7 @@ def run_animations(args: argparse.Namespace, config: JarvisConfig) -> None:
         seconds=max(0.5, float(getattr(args, "seconds", 3.5) or 3.5)),
         text=getattr(args, "text", None),
         include_status=not bool(getattr(args, "skip_status", False)),
+        voice_settings=dict(config.voice),
     )
 
 
@@ -770,8 +776,15 @@ def run_tts(args: argparse.Namespace, config: JarvisConfig) -> None:
     if command == "status":
         installed = installed_piper_voice_presets()
         current_model = config.voice.get("tts_piper_model") or "not set"
-        print(f"TTS backend: {config.voice.get('tts_backend', 'auto')}")
+        print(f"TTS backend: {config.voice.get('tts_backend', 'kokoro')}")
         print(f"TTS ready backends: {', '.join(available_tts_backends(config.voice))}")
+        print(
+            "Kokoro voice: "
+            f"{config.voice.get('tts_kokoro_voice', 'am_adam')} "
+            f"(lang={config.voice.get('tts_kokoro_lang', 'a')})"
+        )
+        espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+        print(f"espeak-ng: {espeak or 'missing (brew install espeak-ng for Kokoro)'}")
         print(f"Current Piper model: {current_model}")
         print(f"Reply language: {config.voice.get('reply_language', 'auto')} (active: {infer_tts_language(config.voice) or 'none'})")
         print(f"Whisper language: {config.voice.get('whisper_language', 'auto')}")
@@ -872,6 +885,7 @@ def run_service(args: argparse.Namespace, config: JarvisConfig) -> None:
             stt_backend=args.stt,
             whisper_model=args.whisper_model,
             language=args.language,
+            input_device=args.input_device,
             ollama_start_mode=args.ollama_start,
             ollama_start_timeout=args.ollama_timeout,
         )
@@ -1145,6 +1159,16 @@ def run_doctor(config: JarvisConfig, client: OllamaClient) -> None:
     print(f"Whisper model: {config.voice.get('whisper_model', 'mlx-community/whisper-large-v3-turbo-q4')}")
     print(f"Voice command model: {config.voice.get('voice_model') or 'default routing'}")
     print(f"Silence RMS threshold: {config.voice.get('silence_rms_threshold', 0.003)}")
+    print(f"Configured input device: {config.voice.get('input_device') or 'system default'}")
+    try:
+        import sounddevice as sd
+
+        default_input = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else sd.default.device
+        devices = sd.query_devices()
+        device_name = devices[default_input]["name"] if default_input is not None and default_input >= 0 else "none"
+        print(f"Default input device: {default_input} ({device_name})")
+    except Exception as exc:
+        print(f"Default input device: unavailable ({exc})")
 
     try:
         from .voice import (
@@ -1158,6 +1182,11 @@ def run_doctor(config: JarvisConfig, client: OllamaClient) -> None:
         print(f"Reply language: {config.voice.get('reply_language', 'auto')} (active: {infer_tts_language(config.voice) or 'none'})")
         print(f"TTS auto order: {', '.join(auto_tts_candidates(config.voice))}")
         print(f"TTS ready backends: {', '.join(available_tts_backends(config.voice))}")
+        kokoro_voice = config.voice.get("tts_kokoro_voice", "am_adam")
+        kokoro_lang = config.voice.get("tts_kokoro_lang", "a")
+        print(f"Kokoro voice: {kokoro_voice} (lang={kokoro_lang})")
+        espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+        print(f"espeak-ng: {espeak or 'missing (brew install espeak-ng for Kokoro)'}")
         print(f"TTS animation: {config.voice.get('tts_animation', True)}")
         configured_style = str(config.voice.get("tts_animation_style") or "auto")
         print(f"TTS animation style: {configured_style} (active: {animation_style(configured_style)})")

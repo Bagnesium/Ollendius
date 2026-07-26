@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import unittest
 from os import terminal_size
@@ -70,6 +71,22 @@ class UITests(unittest.TestCase):
         self.assertIn("\033[?1049h", output)
         self.assertIn("\033[H\033[2J", output)
         self.assertIn("\033[?1049l", output)
+
+    def test_preview_animations_uses_real_tts(self) -> None:
+        with (
+            patch("ollendius_jarvis.ui.animations_enabled", return_value=True),
+            patch("ollendius_jarvis.ui.status", side_effect=lambda _msg: contextlib.nullcontext()),
+            patch("ollendius_jarvis.voice.speak") as speak,
+        ):
+            ui.preview_animations(
+                text="Local AI, clean terminal output",
+                include_status=False,
+                voice_settings={"tts_backend": "kokoro"},
+            )
+        speak.assert_called_once()
+        kwargs = speak.call_args.kwargs
+        self.assertTrue(kwargs["block"])
+        self.assertEqual(kwargs["backend"], "kokoro")
 
     def test_token_stream_renderer_keeps_answer_on_stdout_and_status_on_stderr(self) -> None:
         stdout = io.StringIO()

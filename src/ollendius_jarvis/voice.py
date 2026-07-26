@@ -244,6 +244,45 @@ WHISPER_LANGUAGE_PROMPTS = {
     "en": "Jarvis, Ollendius, Spotify, Playboi Carti, Sky, Asuka, playlist, VS Code, Terminal.",
 }
 
+KOKORO_LANG_CODES: dict[str, str] = {
+    "en": "a",
+    "en-us": "a",
+    "us": "a",
+    "english": "a",
+    "en-gb": "b",
+    "gb": "b",
+    "british": "b",
+    "es": "e",
+    "spanish": "e",
+    "fr": "f",
+    "french": "f",
+    "hi": "h",
+    "hindi": "h",
+    "it": "i",
+    "italian": "i",
+    "ja": "j",
+    "japanese": "j",
+    "pt": "p",
+    "portuguese": "p",
+    "pt-br": "p",
+    "zh": "z",
+    "chinese": "z",
+    "mandarin": "z",
+    "zh-cn": "z",
+}
+
+KOKORO_DEFAULT_VOICES: dict[str, str] = {
+    "a": "am_adam",
+    "b": "bm_george",
+    "e": "ef_dora",
+    "f": "ff_siwis",
+    "h": "hf_alpha",
+    "i": "if_sara",
+    "j": "jf_alpha",
+    "p": "pf_dora",
+    "z": "zf_xiaobei",
+}
+
 _KAZAKH_DIGITS = {
     0: "нөл",
     1: "бір",
@@ -280,13 +319,28 @@ def _require_numpy_sounddevice() -> tuple[Any, Any]:
     return np, sd
 
 
-def record_audio(seconds: float = 7.0, sample_rate: int = 16000) -> AudioChunk:
+def record_audio(seconds: float = 7.0, sample_rate: int = 16000, input_device: str | int | None = None) -> AudioChunk:
     np, sd = _require_numpy_sounddevice()
     frames = int(float(seconds) * int(sample_rate))
     if frames <= 0:
         raise VoiceError("Recording duration must be positive.")
-    audio = sd.rec(frames, samplerate=sample_rate, channels=1, dtype="float32")
-    sd.wait()
+    device: str | int | None = input_device
+    if isinstance(device, str) and device.strip().isdigit():
+        device = int(device.strip())
+    try:
+        audio = sd.rec(frames, samplerate=sample_rate, channels=1, dtype="float32", device=device)
+        sd.wait()
+    except Exception as exc:
+        devices = ""
+        try:
+            devices = f"\nAvailable audio devices:\n{sd.query_devices()}"
+        except Exception:
+            pass
+        selected = f" device {device!r}" if device is not None else " the default input device"
+        raise VoiceError(
+            f"Could not open{selected} for recording. Close other voice apps, check macOS Microphone "
+            f"permission for Terminal/Codex, or run with --input-device DEVICE_ID.{devices}"
+        ) from exc
     return AudioChunk(samples=np.asarray(audio).reshape(-1), sample_rate=sample_rate)
 
 
@@ -471,6 +525,37 @@ def infer_tts_language(settings: dict[str, Any] | None) -> str | None:
     if explicit and explicit != "auto":
         return explicit
     return piper_voice_language_from_model(settings.get("tts_piper_model"))
+
+
+def kokoro_lang_code(language: str | None) -> str:
+    key = normalize_spoken_language(language)
+    if not key or key == "auto":
+        configured = str(language or "").strip().lower()
+        if configured in KOKORO_LANG_CODES:
+            return KOKORO_LANG_CODES[configured]
+        return "a"
+    return KOKORO_LANG_CODES.get(key, "a")
+
+
+def kokoro_supports_language(language: str | None) -> bool:
+    key = normalize_spoken_language(language)
+    if not key or key == "auto":
+        return True
+    return key in KOKORO_LANG_CODES
+
+
+def resolve_kokoro_voice(settings: dict[str, Any], *, voice: str | None = None) -> tuple[str, str]:
+    settings = settings or {}
+    spoken_language = infer_tts_language(settings)
+    explicit_language = normalize_spoken_language(
+        str(settings.get("_reply_language_override") or settings.get("reply_language") or "auto")
+    )
+    if explicit_language and explicit_language != "auto":
+        lang = kokoro_lang_code(explicit_language)
+    else:
+        lang = str(settings.get("tts_kokoro_lang") or kokoro_lang_code(spoken_language))
+    voice_name = str(voice or settings.get("tts_kokoro_voice") or KOKORO_DEFAULT_VOICES.get(lang, "am_adam"))
+    return lang, voice_name
 
 
 def whisper_initial_prompt_for_language(language: str | None) -> str | None:
@@ -662,7 +747,7 @@ def auto_tts_candidates(settings: dict[str, Any] | None = None) -> list[str]:
         candidates.append("command")
     if _module_available("chatterbox") and settings.get("tts_chatterbox_reference"):
         candidates.append("chatterbox")
-    if _module_available("kokoro"):
+    if _module_available("kokoro") and kokoro_supports_language(infer_tts_language(settings)):
         candidates.append("kokoro")
     if _piper_available() and settings.get("tts_piper_model"):
         candidates.append("piper")
@@ -710,7 +795,7 @@ def _backend_configured(backend: str, settings: dict[str, Any]) -> bool:
         model = settings.get("tts_piper_model")
         return bool(_piper_available() and model and Path(str(model)).expanduser().exists())
     if backend == "kokoro":
-        return _module_available("kokoro")
+        return bool(_module_available("kokoro") and kokoro_supports_language(infer_tts_language(settings)))
     if backend == "chatterbox":
         return bool(_module_available("chatterbox") and settings.get("tts_chatterbox_reference"))
     return False
@@ -867,8 +952,7 @@ def _speak_kokoro(
     except ImportError as exc:
         raise VoiceError("Kokoro TTS is not installed. Run: pip install -e '.[tts]'") from exc
 
-    lang = str(settings.get("tts_kokoro_lang") or "a")
-    voice_name = str(settings.get("tts_kokoro_voice") or voice or "af_heart")
+    lang, voice_name = resolve_kokoro_voice(settings, voice=voice)
     pipeline = _KOKORO_PIPELINES.get(lang)
     if pipeline is None:
         pipeline = KPipeline(lang_code=lang)

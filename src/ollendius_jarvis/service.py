@@ -110,6 +110,7 @@ def build_launch_agent(
     stt_backend: str | None = None,
     whisper_model: str | None = None,
     language: str | None = None,
+    input_device: str | None = None,
     ollama_start_mode: str | None = None,
     ollama_start_timeout: int | None = None,
 ) -> dict[str, Any]:
@@ -153,6 +154,8 @@ def build_launch_agent(
         program.extend(["--whisper-model", whisper_model])
     if language:
         program.extend(["--language", language])
+    if input_device:
+        program.extend(["--input-device", input_device])
     if voice_lock:
         program.append("--voice-lock")
     if speaker:

@@ -291,6 +291,7 @@ def preview_animations(
     seconds: float = 3.5,
     text: str | None = None,
     include_status: bool = True,
+    voice_settings: dict[str, Any] | None = None,
 ) -> None:
     if not animations_enabled():
         print("Animations need an interactive terminal. OLLENDIUS_NO_ANIMATION or CI disables them.")
@@ -299,17 +300,58 @@ def preview_animations(
         for message in ("listening for 5s", "transcribing with whisper", "thinking"):
             with status(message):
                 time.sleep(1.1)
-    animate_speech_preview(
-        text
-        or "Мен Ollendius – сіздің жергілікті ашық бастапқы кодты дауыс және әрекет көмекшісімін.",
-        label="Ollendius",
-        seconds=seconds,
-        style=style,
-        theme=theme,
-        preset=preset,
-        fps=fps,
-        custom_presets=custom_presets,
-    )
+
+    preview_text = text or "Local AI with clean terminal output."
+    settings = dict(voice_settings or {})
+    if style:
+        settings["tts_animation_style"] = style
+    if theme:
+        settings["tts_animation_theme"] = theme
+    if preset:
+        settings["tts_animation_preset"] = preset
+    if fps is not None:
+        settings["tts_animation_fps"] = int(fps)
+    if custom_presets:
+        settings["tts_animation_presets"] = custom_presets
+    settings.setdefault("tts_animation", True)
+    settings.setdefault("tts_block", True)
+
+    backend = str(settings.get("tts_backend") or "piper").strip().lower()
+    if backend in {"none", "off", "silent"}:
+        animate_speech_preview(
+            preview_text,
+            label=str(settings.get("tts_animation_label") or "Ollendius"),
+            seconds=seconds,
+            style=style,
+            theme=theme,
+            preset=preset,
+            fps=fps,
+            custom_presets=custom_presets,
+        )
+        return
+
+    from .voice import VoiceError, speak
+
+    try:
+        speak(
+            preview_text,
+            voice=str(settings.get("tts_voice")) if settings.get("tts_voice") else None,
+            backend=backend,
+            settings=settings,
+            block=True,
+        )
+    except VoiceError as exc:
+        print(f"TTS unavailable ({exc}). Showing visual-only preview.", file=sys.stderr)
+        animate_speech_preview(
+            preview_text,
+            label=str(settings.get("tts_animation_label") or "Ollendius"),
+            seconds=seconds,
+            style=style,
+            theme=theme,
+            preset=preset,
+            fps=fps,
+            custom_presets=custom_presets,
+        )
 
 
 def animate_speech_preview(

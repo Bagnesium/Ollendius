@@ -35,6 +35,20 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("open -ga Ollama", command)
         self.assertNotIn("open -gj -a Ollama", command)
 
+    def test_launch_agent_can_pin_input_device(self) -> None:
+        config = JarvisConfig(
+            path=Path("/tmp/ollendius-test-config.json"),
+            data={
+                "default_model": "qwen3.5:9b",
+                "workspace": ".",
+                "ollama_host": "http://127.0.0.1:11434",
+            },
+        )
+        with patch("ollendius_jarvis.service.platform.system", return_value="Darwin"):
+            payload = build_launch_agent(config, input_device="2")
+        command = " ".join(str(part) for part in payload["ProgramArguments"])
+        self.assertIn("--input-device 2", command)
+
     def test_launch_agent_can_opt_into_speech(self) -> None:
         config = JarvisConfig(
             path=Path("/tmp/ollendius-test-config.json"),
