@@ -176,6 +176,14 @@ def open_url(ctx: ToolContext, url: str) -> dict[str, Any]:
     return _success(f"Opened {url}.")
 
 
+def web_search(ctx: ToolContext, query: str) -> dict[str, Any]:
+    if not query.strip():
+        raise ToolExecutionError("A search query is required.")
+    encoded_query = quote(query.strip())
+    search_url = f"https://www.google.com/search?q={encoded_query}"
+    return open_url(ctx, search_url)
+
+
 def spotify_play(ctx: ToolContext, query: str) -> dict[str, Any]:
     if not query.strip():
         raise ToolExecutionError("A Spotify search query is required.")
@@ -1135,6 +1143,18 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "web_search",
+            "description": "Search the web using Google. Opens the search results in the default browser.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "spotify_play",
             "description": "Open Spotify and search/play a song, album, or artist. Use spotify_play_playlist for playlists.",
             "parameters": {
@@ -1295,6 +1315,7 @@ class ToolRegistry:
         self._tools: dict[str, Callable[..., dict[str, Any]]] = {
             "open_app": open_app,
             "open_url": open_url,
+            "web_search": web_search,
             "spotify_play": spotify_play,
             "spotify_play_playlist": spotify_play_playlist,
             "spotify_control": spotify_control,
