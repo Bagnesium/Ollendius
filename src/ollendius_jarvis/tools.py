@@ -1144,7 +1144,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "web_search",
-            "description": "Search the web using Google. Opens the search results in the default browser.",
+            "description": "ALWAYS use this tool when the user asks to search, google, or look up information on the web. Do not answer from your own knowledge - open a Google search in the browser so the user can see the results themselves.",
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string"}},
